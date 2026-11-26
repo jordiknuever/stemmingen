@@ -169,7 +169,7 @@ section.panel { display: flex; flex-direction: column; gap: 20px; }
 .rn { min-width: 0; overflow-wrap: anywhere; }
 .rn small { display: block; color: var(--muted); font-size: 14px; }
 .lot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.lot input { width: 74px; border: 0; background: var(--wit); color: var(--blauw); border-radius: 8px; padding: 7px 9px; font-weight: 700; }
+.lot input { width: 84px; border: 0; background: var(--wit); color: var(--blauw); border-radius: 8px; padding: 7px 9px; font-weight: 700; }
 .lot .btn { background: var(--groen); border-color: var(--groen); color: var(--wit); font-size: 19px; padding: 3px 14px; }
 
 /* Tekstuitslag: kader met groene rand */
@@ -426,7 +426,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
   /* ---------- Toestand ---------- */
   let config = standaardConfig();
   let historie = [];
-  const leegDraft = () => ({ soort: "Raadsvoorstel", nummer: "", titel: "", hoofdelijk: false, stem: {}, afwezig: {}, open: {}, lot: 1, datum: vandaag() });
+  const leegDraft = () => ({ soort: "Raadsvoorstel", nummer: "", titel: "", hoofdelijk: false, stem: {}, afwezig: {}, open: {}, lot: null, datum: vandaag() });
   let draft = Object.assign(leegDraft(), ls.get("stem-draft", {}));
   if (draft.datum !== vandaag()) { draft.afwezig = {}; draft.datum = vandaag(); }
   const bewaarDraft = () => ls.set("stem-draft", draft);
@@ -481,7 +481,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     else if (s.voor === 0 && u.code === "verworpen") zin = "met algemene stemmen verworpen (" + meervoud(s.tegen, "stem", "stemmen") + " tegen).";
     else zin = u.tekst.toLowerCase().replace("stemmen staken: ", "stemmen staken, ") + " met " + meervoud(s.voor, "stem", "stemmen") + " voor en " + meervoud(s.tegen, "stem", "stemmen") + " tegen.";
     regels.push((kop || "Stemming") + ": " + zin);
-    if (draft.hoofdelijk) regels.push("Hoofdelijke stemming, te beginnen bij nummer " + draft.lot + ".");
+    if (draft.hoofdelijk) { const n = alleLeden().length, g = getrokken(n); regels.push(g ? "Hoofdelijke stemming, getrokken nummer " + g + " (" + rolVolgorde()[0].l.naam + ")." : "Hoofdelijke stemming."); }
 
     const naamLijst = (stem) => alleLeden().filter((l) => !draft.afwezig[l.id] && draft.stem[l.id] === stem).map((l) => l.naam + " (" + l.fractie.kort + ")");
     if (draft.hoofdelijk) {
@@ -577,10 +577,25 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     return grid;
   }
 
+  // Achternaam zonder tussenvoegsel bepaalt de volgorde: "Herman de Groot" -> "Groot, Herman de"
+  const TUSSENVOEGSELS = new Set(["van", "de", "der", "den", "het", "ter", "ten", "te", "'t", "in", "op", "la", "le", "du", "da", "di", "von", "vande", "vander", "vd"]);
+  function splitsNaam(naam) {
+    const d = naam.trim().split(/\s+/);
+    if (d.length < 2) return { voornaam: "", tussen: "", achternaam: naam.trim() };
+    let i = 1; const tussen = [];
+    while (i < d.length - 1 && TUSSENVOEGSELS.has(d[i].toLowerCase())) tussen.push(d[i++]);
+    return { voornaam: d[0], tussen: tussen.join(" "), achternaam: d.slice(i).join(" ") };
+  }
+  function lijstNaam(naam) {
+    const n = splitsNaam(naam);
+    return n.voornaam ? n.achternaam + ", " + n.voornaam + (n.tussen ? " " + n.tussen : "") : n.achternaam;
+  }
+  const getrokken = (n) => { const v = parseInt(draft.lot, 10); return v >= 1 && v <= n ? v : null; };
   function rolVolgorde() {
-    const lijst = alleLeden().sort((a, b) => a.naam.localeCompare(b.naam, "nl", { sensitivity: "base" }));
+    const sleutel = (l) => { const n = splitsNaam(l.naam); return n.achternaam + " " + n.voornaam; };
+    const lijst = alleLeden().sort((a, b) => sleutel(a).localeCompare(sleutel(b), "nl", { sensitivity: "base" }));
     const n = lijst.length; if (!n) return [];
-    const start = Math.min(Math.max(1, parseInt(draft.lot, 10) || 1), n) - 1;
+    const start = (getrokken(n) || 1) - 1;
     return lijst.map((l, i) => ({ l, nr: i + 1 })).slice(start).concat(lijst.map((l, i) => ({ l, nr: i + 1 })).slice(0, start));
   }
   function renderHoofdelijk() {
@@ -589,14 +604,17 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     const n = alleLeden().length;
     const box = el("div", { class: "roll" },
       el("div", { class: "roll-head" },
-        el("div", {}, el("h3", { text: "Hoofdelijke stemming" }), el("div", { class: "note", text: "Raadsleden op alfabetische volgorde, te beginnen bij het door de voorzitter getrokken nummer." })),
-        el("div", { class: "lot" },
-          el("label", { class: "label", for: "lotnr", text: "Begin bij nr." }),
-          el("input", { id: "lotnr", type: "number", min: 1, max: n, value: draft.lot, class: "num", onchange: (e) => { draft.lot = Math.min(Math.max(1, parseInt(e.target.value, 10) || 1), n); bewaar(); } }),
-          el("button", { class: "btn", onclick: () => { draft.lot = 1 + Math.floor(Math.random() * n); bewaar(); toast("Getrokken: nummer " + draft.lot); }, text: "Lot trekken" }))),
+        el("div", {}, el("h3", { text: "Hoofdelijke stemming" }),
+          el("div", { class: "note", text: getrokken(n)
+            ? "Getrokken nummer " + getrokken(n) + ": de stemming begint bij " + volg[0].l.naam + "."
+            : "Raadsleden op alfabetische volgorde van achternaam. Vul het nummer in dat de voorzitter heeft getrokken." })),
+        el("form", { class: "lot", onsubmit: (e) => { e.preventDefault(); const v = parseInt($("lotnr").value, 10); if (v >= 1 && v <= n) { draft.lot = v; bewaar(); } else toast("Vul een nummer in van 1 tot en met " + n); } },
+          el("label", { class: "label", for: "lotnr", text: "Getrokken nummer" }),
+          el("input", { id: "lotnr", type: "number", min: 1, max: n, inputmode: "numeric", value: getrokken(n) || "", placeholder: "1–" + n, class: "num" }),
+          el("button", { class: "btn", type: "submit", text: getrokken(n) ? "Wijzigen" : "Start hier" }))),
       volg.map(({ l, nr }) => el("div", { class: "roll-row" + (draft.afwezig[l.id] ? " afw" : "") + (volgende && volgende.l.id === l.id ? " next" : "") },
         el("span", { class: "nr num", text: String(nr) }),
-        el("div", { class: "rn" }, el("span", { text: l.naam }), el("small", { text: l.fractie.naam })),
+        el("div", { class: "rn" }, el("span", { text: lijstNaam(l.naam) }), el("small", { text: l.fractie.naam })),
         el("div", { class: "afwcell" }, afwezigVink(l)),
         lidKnoppen(l))));
     return box;
@@ -716,7 +734,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     };
     try {
       await opslag.voegToe(rec);
-      Object.assign(draft, { nummer: "", titel: "", stem: {}, hoofdelijk: false, lot: 1 });
+      Object.assign(draft, { nummer: "", titel: "", stem: {}, hoofdelijk: false, lot: null });
       bewaar(); toast("Opgeslagen in het overzicht");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) { toast("Opslaan mislukt: " + (e && e.message ? e.message : "probeer het opnieuw")); }
