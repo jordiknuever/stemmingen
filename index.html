@@ -193,6 +193,10 @@ section.panel { display: flex; flex-direction: column; gap: 20px; }
 .agbar .pos { font-size: 14px; white-space: nowrap; }
 .agbar-leeg { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
 .agbar-leeg .linkbtn { padding: 0; }
+.ag-verg { background: var(--vlak); border-radius: var(--radius); padding: 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.ag-verg .field { flex: 0 1 260px; }
+.ag-verg .field:first-child { flex-basis: 480px; }
+.ag-verg #ag-terug { margin-left: auto; }
 .ag-add { background: var(--vlak); border-radius: var(--radius); padding: 16px; display: grid; grid-template-columns: 170px 110px 1fr auto auto; gap: 12px; align-items: end; }
 .ag-add .chk { padding-bottom: 10px; color: var(--fg); }
 .ag-plak { background: var(--vlak); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
@@ -345,7 +349,18 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
 
   <!-- AGENDA -->
   <section class="panel" id="p-agenda" hidden>
-    <div class="banner info">Zet hier vóór de vergadering de stemmingen klaar. Tijdens de vergadering kies je ze bovenaan het tabblad Stemmen; na het opslaan gaat de app vanzelf door naar de volgende.</div>
+    <div class="banner info">Zet hier vóór de vergadering de stemmingen klaar. Elke stemming hoort bij een vergaderdatum, zodat je eerdere vergaderingen later kunt terugkijken. Tijdens de vergadering kies je ze bovenaan het tabblad Stemmen; na het opslaan gaat de app vanzelf door naar de volgende.</div>
+    <div class="ag-verg">
+      <div class="field">
+        <label class="label" for="ag-vergkeuze">Vergadering</label>
+        <select id="ag-vergkeuze"></select>
+      </div>
+      <div class="field">
+        <label class="label" for="ag-nieuwdatum">Andere of nieuwe vergadering</label>
+        <input type="date" id="ag-nieuwdatum">
+      </div>
+      <span id="ag-terug"></span>
+    </div>
     <form class="ag-add" id="ag-form">
       <div class="field">
         <label class="label" for="ag-soort">Soort</label>
@@ -493,6 +508,15 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
   let historie = [];
   let agenda = [];
   const SOORTEN = ["Raadsvoorstel", "Amendement", "Motie", "Overig"];
+  let agDatum = vandaag();
+  const punten = (d = agDatum) => agenda.filter((x) => x.vergadering === d);
+  const vergaderingen = () => [...new Set(agenda.map((x) => x.vergadering).filter(Boolean))].sort().reverse();
+  function standaardVergadering() {
+    const d = vergaderingen(), v = vandaag();
+    if (d.includes(v)) return v;
+    const komend = d.filter((x) => x > v && punten(x).some((a) => !a.status)).sort()[0];
+    return komend || d[0] || v;
+  }
   const agendaLabel = (a) => [a.soort, a.nummer].filter(Boolean).join(" ") + (a.titel ? " – " + a.titel : "");
   const leegDraft = () => ({ soort: "Raadsvoorstel", nummer: "", titel: "", hoofdelijk: false, stem: {}, afwezig: {}, open: {}, lot: null, datum: vandaag() });
   let draft = Object.assign(leegDraft(), ls.get("stem-draft", {}));
@@ -697,17 +721,21 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     if (!a) return;
     if (heeftStemmen() && draft.agendaId !== id) { toast("Sla deze stemming eerst op of wis de stemmen"); renderStemmen(); return; }
     Object.assign(draft, { agendaId: a.id, soort: a.soort, nummer: a.nummer, titel: a.titel, hoofdelijk: !!a.hoofdelijk, herstemming: !!a.herstemming, stem: {}, lot: null });
+    if (a.vergadering) agDatum = a.vergadering;
     bewaar();
     if (!stil) toast("Geladen: " + agendaLabel(a));
   }
   function volgendOpen(naId) {
-    const i = agenda.findIndex((x) => x.id === naId);
-    return agenda.slice(i + 1).find((x) => !x.status) || agenda.find((x) => !x.status) || null;
+    const a = agenda.find((x) => x.id === naId);
+    const l = a ? punten(a.vergadering) : [];
+    const i = l.findIndex((x) => x.id === naId);
+    return l.slice(i + 1).find((x) => !x.status) || l.find((x) => !x.status) || null;
   }
   function renderAgendaBalk() {
     const box = $("agbar");
+    const agenda = punten();
     if (!agenda.length) {
-      box.replaceChildren(el("div", { class: "agbar-leeg" }, el("i", { class: "fa-solid fa-list-ol" }), "Geen stemmingen klaargezet.",
+      box.replaceChildren(el("div", { class: "agbar-leeg" }, el("i", { class: "fa-solid fa-list-ol" }), "Geen stemmingen klaargezet voor " + fmtDatum(agDatum) + ".",
         el("button", { class: "linkbtn", onclick: () => { tab = "agenda"; render(); }, text: "Agenda maken" })));
       return;
     }
@@ -718,7 +746,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
       agenda.map((a, i) => el("option", { value: a.id, selected: a.id === draft.agendaId, text: (i + 1) + ". " + (a.status ? "✓ " : "") + agendaLabel(a) })));
     const stap = (d) => { const j = idx + d; if (j >= 0 && j < agenda.length) laadAgendapunt(agenda[j].id); };
     box.replaceChildren(el("div", { class: "agbar" },
-      el("label", { class: "label", for: "agkeuze", text: "Agenda" }), sel,
+      el("label", { class: "label", for: "agkeuze", text: "Agenda " + new Date(agDatum + "T12:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "short" }) }), sel,
       el("span", { class: "pos num", text: (idx >= 0 ? "Punt " + (idx + 1) + " van " + agenda.length + " · " : "") + open + " nog te stemmen" }),
       el("button", { class: "btn", disabled: idx <= 0, onclick: () => stap(-1), "aria-label": "Vorige" }, el("i", { class: "fa-solid fa-chevron-left" }), "Vorige"),
       el("button", { class: "btn", disabled: idx >= agenda.length - 1, onclick: () => stap(1), "aria-label": "Volgende" }, "Volgende", el("i", { class: "fa-solid fa-chevron-right" }))));
@@ -774,19 +802,31 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     return { id: nieuwId(), soort, nummer, titel: rest.replace(/^[-–:]\s*/, ""), hoofdelijk: false, status: null };
   }
   function renderAgenda() {
+    const datums = vergaderingen();
+    $("ag-vergkeuze").replaceChildren(...(datums.includes(agDatum) ? datums : [agDatum, ...datums].sort().reverse()).map((d) => {
+      const n = punten(d).length, open = punten(d).filter((x) => !x.status).length;
+      return el("option", { value: d, selected: d === agDatum, text: fmtDatum(d) + (n ? " · " + meervoud(n, "stemming", "stemmingen") + (open ? ", " + open + " open" : ", afgerond") : " · nog leeg") + (d === vandaag() ? " (vandaag)" : "") });
+    }));
+    const uitslagen = historie.filter((r) => r.datum === agDatum).length;
+    $("ag-terug").replaceChildren(uitslagen
+      ? el("button", { class: "btn", type: "button", onclick: () => { filter = agDatum; tab = "overzicht"; render(); } }, el("i", { class: "fa-solid fa-list-check" }), "Uitslagen bekijken (" + uitslagen + ")")
+      : "");
+    const agenda = punten();
     const open = agenda.filter((x) => !x.status).length;
-    $("ag-telling").textContent = agenda.length ? meervoud(agenda.length, "stemming", "stemmingen") + " op de agenda · " + open + " nog te stemmen" : "";
+    $("ag-telling").textContent = agenda.length ? meervoud(agenda.length, "stemming", "stemmingen") + " op de agenda van " + fmtDatum(agDatum) + " · " + open + " nog te stemmen" : "";
+    const opId = (id, f) => wijzigAgenda((l) => { const j = l.findIndex((x) => x.id === id); if (j >= 0) f(l, j); });
+    const wissel = (a, b) => wijzigAgenda((l) => { const i = l.findIndex((x) => x.id === a.id), j = l.findIndex((x) => x.id === b.id); [l[i], l[j]] = [l[j], l[i]]; });
     $("ag-acties").replaceChildren(...[
-      agenda.some((x) => x.status) ? el("button", { class: "btn quiet", onclick: () => wijzigAgenda((a) => a.splice(0, a.length, ...a.filter((x) => !x.status))), text: "Gestemde punten verwijderen" }) : null,
+      agenda.some((x) => x.status) ? el("button", { class: "btn quiet", onclick: () => wijzigAgenda((a) => a.splice(0, a.length, ...a.filter((x) => !(x.status && x.vergadering === agDatum)))), text: "Gestemde punten verwijderen" }) : null,
       !agenda.length ? null : agendaLeegVraag
-        ? el("span", { class: "confirm" }, "Hele agenda leegmaken?",
-            el("button", { class: "btn danger", onclick: () => { agendaLeegVraag = false; draft.agendaId = null; bewaarDraft(); opslag.bewaarAgenda([]); }, text: "Ja" }),
+        ? el("span", { class: "confirm" }, "Agenda van deze vergadering leegmaken?",
+            el("button", { class: "btn danger", onclick: () => { agendaLeegVraag = false; if (agenda.some((x) => x.id === draft.agendaId)) { draft.agendaId = null; bewaarDraft(); } wijzigAgenda((a) => a.splice(0, a.length, ...a.filter((x) => x.vergadering !== agDatum))); }, text: "Ja" }),
             el("button", { class: "btn quiet", onclick: () => { agendaLeegVraag = false; renderAgenda(); }, text: "Nee" }))
         : el("button", { class: "btn quiet danger", onclick: () => { agendaLeegVraag = true; renderAgenda(); }, text: "Agenda leegmaken" })].filter(Boolean));
     const lijst = $("ag-lijst");
-    if (!agenda.length) { lijst.replaceChildren(el("div", { class: "empty" }, "Nog geen stemmingen klaargezet. Voeg ze hierboven toe, één voor één of meerdere tegelijk.")); return; }
+    if (!agenda.length) { lijst.replaceChildren(el("div", { class: "empty" }, "Nog geen stemmingen klaargezet voor " + fmtDatum(agDatum) + ". Voeg ze hierboven toe, één voor één of meerdere tegelijk.")); return; }
     lijst.replaceChildren(el("div", { class: "ag-lijst" }, agenda.map((a, i) => {
-      const upd = (veld) => (e) => wijzigAgenda((l) => { l[i][veld] = e.target.type === "checkbox" ? e.target.checked : e.target.value; });
+      const upd = (veld) => (e) => opId(a.id, (l, j) => { l[j][veld] = e.target.type === "checkbox" ? e.target.checked : e.target.value; });
       return el("div", { class: "ag-rij" + (a.status ? " klaar" : "") + (a.id === draft.agendaId ? " actief" : "") },
         el("span", { class: "nr num", text: String(i + 1) }),
         el("select", { "aria-label": "Soort", onchange: upd("soort") }, SOORTEN.map((x) => el("option", { selected: x === a.soort, text: x }))),
@@ -796,10 +836,10 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
           ? el("span", { class: "pill " + (a.code === "aangenomen" ? "ok" : a.code === "verworpen" ? "no" : "warn"), style: "font-size:14px;padding:2px 10px", text: a.uitslag + " " + a.voor + "–" + a.tegen })
           : el("label", { class: "chk" }, el("input", { type: "checkbox", checked: !!a.hoofdelijk, onchange: upd("hoofdelijk") }), "Hoofdelijk", a.herstemming ? el("span", { class: "note", title: "Hervatte stemming: staken de stemmen opnieuw, dan is het voorstel verworpen", text: " · hervatte stemming" }) : null)),
         el("span", { class: "acts" },
-          el("button", { class: "btn quiet", "aria-label": "Omhoog", disabled: i === 0, onclick: () => wijzigAgenda((l) => l.splice(i - 1, 0, l.splice(i, 1)[0])) }, el("i", { class: "fa-solid fa-arrow-up" })),
-          el("button", { class: "btn quiet", "aria-label": "Omlaag", disabled: i === agenda.length - 1, onclick: () => wijzigAgenda((l) => l.splice(i + 1, 0, l.splice(i, 1)[0])) }, el("i", { class: "fa-solid fa-arrow-down" })),
+          el("button", { class: "btn quiet", "aria-label": "Omhoog", disabled: i === 0, onclick: () => wissel(a, agenda[i - 1]) }, el("i", { class: "fa-solid fa-arrow-up" })),
+          el("button", { class: "btn quiet", "aria-label": "Omlaag", disabled: i === agenda.length - 1, onclick: () => wissel(a, agenda[i + 1]) }, el("i", { class: "fa-solid fa-arrow-down" })),
           el("button", { class: "btn quiet", "aria-label": "Naar stemmen", title: "Nu stemmen", onclick: () => { tab = "stemmen"; laadAgendapunt(a.id); render(); } }, el("i", { class: "fa-solid fa-check-to-slot" })),
-          el("button", { class: "btn quiet danger", "aria-label": "Verwijderen", onclick: () => { if (draft.agendaId === a.id) { draft.agendaId = null; bewaarDraft(); } wijzigAgenda((l) => l.splice(i, 1)); } }, el("i", { class: "fa-solid fa-trash" }))));
+          el("button", { class: "btn quiet danger", "aria-label": "Verwijderen", onclick: () => { if (draft.agendaId === a.id) { draft.agendaId = null; bewaarDraft(); } opId(a.id, (l, j) => l.splice(j, 1)); } }, el("i", { class: "fa-solid fa-trash" }))));
     })));
   }
 
@@ -875,7 +915,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     if (u.code === "leeg") { toast("Er is nog niet gestemd"); return; }
     if (u.code === "open") { toast(meervoud(s.open, "raadslid heeft", "raadsleden hebben") + " nog niet gestemd"); return; }
     const rec = {
-      ts: Date.now(), datum: vandaag(), soort: draft.soort, nummer: draft.nummer.trim(), titel: draft.titel.trim(),
+      ts: Date.now(), datum: (agenda.find((x) => x.id === draft.agendaId) || {}).vergadering || vandaag(), soort: draft.soort, nummer: draft.nummer.trim(), titel: draft.titel.trim(),
       hoofdelijk: draft.hoofdelijk, voor: s.voor, tegen: s.tegen, aanwezig: s.aanwezig, totaal: s.totaal,
       code: u.code, uitslag: u.tekst, tekst: uitslagTekst(s, u),
       fracties: s.perFractie.map((p) => ({ fractie: p.f.kort, voor: p.voor, tegen: p.tegen, afwezig: p.afwezig })),
@@ -898,15 +938,17 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     e.preventDefault();
     const titel = $("ag-titel").value.trim(), nummer = $("ag-nummer").value.trim();
     if (!titel && !nummer) { toast("Vul een nummer of onderwerp in"); return; }
-    wijzigAgenda((l) => l.push({ id: nieuwId(), soort: $("ag-soort").value, nummer, titel, hoofdelijk: $("ag-hoofdelijk").checked, status: null }));
+    wijzigAgenda((l) => l.push({ id: nieuwId(), vergadering: agDatum, soort: $("ag-soort").value, nummer, titel, hoofdelijk: $("ag-hoofdelijk").checked, status: null }));
     $("ag-titel").value = ""; $("ag-nummer").value = ""; $("ag-hoofdelijk").checked = false; $("ag-nummer").focus();
   });
   $("ag-plakknop").addEventListener("click", () => {
     const regels = $("ag-plaktekst").value.split("\n").map((r) => r.trim()).filter(Boolean);
     if (!regels.length) { toast("Plak eerst één of meer regels"); return; }
-    wijzigAgenda((l) => l.push(...regels.map(regelNaarPunt)));
+    wijzigAgenda((l) => l.push(...regels.map((r) => ({ ...regelNaarPunt(r), vergadering: agDatum }))));
     $("ag-plaktekst").value = ""; toast(meervoud(regels.length, "stemming", "stemmingen") + " toegevoegd");
   });
+  $("ag-vergkeuze").addEventListener("change", (e) => { agDatum = e.target.value; agendaLeegVraag = false; render(); });
+  $("ag-nieuwdatum").addEventListener("change", (e) => { if (!e.target.value) return; agDatum = e.target.value; e.target.value = ""; agendaLeegVraag = false; render(); });
   $("filterdatum").addEventListener("change", (e) => { filter = e.target.value; renderOverzicht(); });
   $("kopieeralles").addEventListener("click", () => {
     const lijst = historie.filter((r) => filter === "*" || r.datum === filter).sort((a, b) => a.ts - b.ts);
@@ -961,13 +1003,28 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     { soort: "Motie", titel: "Aanpak Creepshots (Progressief Nederland, vreemd aan de orde van de dag)" },
   ];
   if (!ls.get("stem-agenda-20261217", false)) {
-    const alOpen = new Set(agenda.filter((x) => !x.status).map((x) => x.titel.trim().toLowerCase()));
+    const alOpen = new Set(agenda.filter((x) => !x.status && (!x.vergadering || x.vergadering === "2026-12-17")).map((x) => x.titel.trim().toLowerCase()));
     const nieuw = AGENDA_20261217.filter((a) => !alOpen.has(a.titel.toLowerCase()))
-      .map((a) => ({ id: nieuwId(), nummer: "", hoofdelijk: false, herstemming: false, status: null, ...a }));
+      .map((a) => ({ id: nieuwId(), vergadering: "2026-12-17", nummer: "", hoofdelijk: false, herstemming: false, status: null, ...a }));
     if (nieuw.length) agenda = agenda.concat(nieuw);
     ls.set("stem-agenda", agenda);
     ls.set("stem-agenda-20261217", true);
   }
+
+  // Agendapunten van vóór de vergaderdatums krijgen alsnog een datum
+  if (agenda.some((a) => !a.vergadering)) {
+    const titels1217 = new Set(AGENDA_20261217.map((a) => a.titel.toLowerCase()));
+    for (const a of agenda.filter((x) => !x.vergadering && x.status)) {
+      const t = a.titel.trim();
+      const r = historie.filter((h) => h.titel === t && h.voor === a.voor && h.tegen === a.tegen).sort((x, y) => y.ts - x.ts)[0]
+        || historie.filter((h) => h.titel === t).sort((x, y) => y.ts - x.ts)[0];
+      a.vergadering = r ? r.datum : (historie.map((h) => h.datum).sort().pop() || vandaag());
+    }
+    for (const a of agenda.filter((x) => !x.vergadering))
+      a.vergadering = titels1217.has(a.titel.trim().toLowerCase()) ? "2026-12-17" : vandaag();
+    ls.set("stem-agenda", agenda);
+  }
+  agDatum = standaardVergadering();
   render();
 
   const melding = $("opslagmelding");
