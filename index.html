@@ -421,8 +421,9 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
 
   /* ---------- Standaardraad (uitslag 18 maart 2026) ---------- */
   // Eerste naam per fractie is de fractievoorzitter
+  // 17 december 2026: Joey Leeuwestein (LB) volgt Miranda Steentjes op
   const STANDAARD = [
-    ["lb", "Lokaal Belang", "LB", ["Stephen Gijsbers", "Hans Duitshof", "Iris Epping", "Lucy Hugen-Thuis", "Miranda Steentjes", "Jaap Veldhorst", "Luuk Wondergem"]],
+    ["lb", "Lokaal Belang", "LB", ["Stephen Gijsbers", "Hans Duitshof", "Iris Epping", "Lucy Hugen-Thuis", "Joey Leeuwestein", "Jaap Veldhorst", "Luuk Wondergem"]],
     ["depb", "Dorp en Platteland Beweging", "DePB", ["Herman de Groot", "Koen Dieker", "Everard Kemperman", "Meike Lubbers", "Gerrit Vossers"]],
     ["pn", "Progressief Nederland", "PN", ["Auke Sietsma", "Sylvia van Londen", "Doke Tempels"]],
     ["cda", "CDA", "CDA", ["Ruud Gijbels", "Ruben Driever"]],
@@ -533,6 +534,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     if (s.tegen > s.voor) return s.voor === 0
       ? { code: "verworpen", tekst: "Verworpen met algemene stemmen", cls: "no", quorum }
       : { code: "verworpen", tekst: "Verworpen", cls: "no", quorum };
+    if (draft.herstemming) return { code: "verworpen", tekst: "Stemmen staken opnieuw: verworpen (hervatte stemming)", cls: "no", quorum };
     return s.aanwezig === s.totaal
       ? { code: "verworpen", tekst: "Stemmen staken: verworpen (voltallige vergadering)", cls: "no", quorum }
       : { code: "uitgesteld", tekst: "Stemmen staken: besluit uitgesteld naar volgende vergadering", cls: "warn", quorum };
@@ -546,8 +548,9 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     if (u.code === "leeg" || u.code === "open") zin = "stemming nog niet afgerond (" + s.voor + " voor, " + s.tegen + " tegen, " + s.open + " open).";
     else if (s.tegen === 0 && u.code === "aangenomen") zin = "met algemene stemmen aangenomen (" + meervoud(s.voor, "stem", "stemmen") + " voor).";
     else if (s.voor === 0 && u.code === "verworpen") zin = "met algemene stemmen verworpen (" + meervoud(s.tegen, "stem", "stemmen") + " tegen).";
-    else zin = u.tekst.toLowerCase().replace("stemmen staken: ", "stemmen staken, ") + " met " + meervoud(s.voor, "stem", "stemmen") + " voor en " + meervoud(s.tegen, "stem", "stemmen") + " tegen.";
+    else zin = u.tekst.toLowerCase().replace("stemmen staken: ", "stemmen staken, ").replace("opnieuw: verworpen (hervatte stemming)", "opnieuw, verworpen") + " met " + meervoud(s.voor, "stem", "stemmen") + " voor en " + meervoud(s.tegen, "stem", "stemmen") + " tegen.";
     regels.push((kop || "Stemming") + ": " + zin);
+    if (draft.herstemming) regels.push("Hervatte stemming na staking van stemmen in een vorige vergadering (Gemeentewet art. 32).");
     if (draft.hoofdelijk) { const n = alleLeden().length, g = getrokken(n); regels.push(g ? "Hoofdelijke stemming, getrokken nummer " + g + " (" + rolVolgorde()[0].l.naam + ")." : "Hoofdelijke stemming."); }
 
     const naamLijst = (stem) => alleLeden().filter((l) => !draft.afwezig[l.id] && draft.stem[l.id] === stem).map((l) => l.naam + " (" + l.fractie.kort + ")");
@@ -693,7 +696,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     const a = agenda.find((x) => x.id === id);
     if (!a) return;
     if (heeftStemmen() && draft.agendaId !== id) { toast("Sla deze stemming eerst op of wis de stemmen"); renderStemmen(); return; }
-    Object.assign(draft, { agendaId: a.id, soort: a.soort, nummer: a.nummer, titel: a.titel, hoofdelijk: !!a.hoofdelijk, stem: {}, lot: null });
+    Object.assign(draft, { agendaId: a.id, soort: a.soort, nummer: a.nummer, titel: a.titel, hoofdelijk: !!a.hoofdelijk, herstemming: !!a.herstemming, stem: {}, lot: null });
     bewaar();
     if (!stil) toast("Geladen: " + agendaLabel(a));
   }
@@ -710,7 +713,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     }
     const idx = agenda.findIndex((x) => x.id === draft.agendaId);
     const open = agenda.filter((x) => !x.status).length;
-    const sel = el("select", { id: "agkeuze", "aria-label": "Agendapunt kiezen", onchange: (e) => { if (e.target.value) laadAgendapunt(e.target.value); else { draft.agendaId = null; bewaar(); } } },
+    const sel = el("select", { id: "agkeuze", "aria-label": "Agendapunt kiezen", onchange: (e) => { if (e.target.value) laadAgendapunt(e.target.value); else { draft.agendaId = null; draft.herstemming = false; bewaar(); } } },
       el("option", { value: "", text: "Losse stemming (niet op de agenda)" }),
       agenda.map((a, i) => el("option", { value: a.id, selected: a.id === draft.agendaId, text: (i + 1) + ". " + (a.status ? "✓ " : "") + agendaLabel(a) })));
     const stap = (d) => { const j = idx + d; if (j >= 0 && j < agenda.length) laadAgendapunt(agenda[j].id); };
@@ -791,7 +794,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
         el("input", { class: "ag-titel", "aria-label": "Onderwerp", value: a.titel, placeholder: "Onderwerp", onchange: upd("titel") }),
         el("span", { class: "st" }, a.status
           ? el("span", { class: "pill " + (a.code === "aangenomen" ? "ok" : a.code === "verworpen" ? "no" : "warn"), style: "font-size:14px;padding:2px 10px", text: a.uitslag + " " + a.voor + "–" + a.tegen })
-          : el("label", { class: "chk" }, el("input", { type: "checkbox", checked: !!a.hoofdelijk, onchange: upd("hoofdelijk") }), "Hoofdelijk")),
+          : el("label", { class: "chk" }, el("input", { type: "checkbox", checked: !!a.hoofdelijk, onchange: upd("hoofdelijk") }), "Hoofdelijk", a.herstemming ? el("span", { class: "note", title: "Hervatte stemming: staken de stemmen opnieuw, dan is het voorstel verworpen", text: " · hervatte stemming" }) : null)),
         el("span", { class: "acts" },
           el("button", { class: "btn quiet", "aria-label": "Omhoog", disabled: i === 0, onclick: () => wijzigAgenda((l) => l.splice(i - 1, 0, l.splice(i, 1)[0])) }, el("i", { class: "fa-solid fa-arrow-up" })),
           el("button", { class: "btn quiet", "aria-label": "Omlaag", disabled: i === agenda.length - 1, onclick: () => wijzigAgenda((l) => l.splice(i + 1, 0, l.splice(i, 1)[0])) }, el("i", { class: "fa-solid fa-arrow-down" })),
@@ -881,7 +884,7 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
     try {
       await opslag.voegToe(rec);
       const klaarId = draft.agendaId;
-      Object.assign(draft, { agendaId: null, soort: "Raadsvoorstel", nummer: "", titel: "", stem: {}, hoofdelijk: false, lot: null });
+      Object.assign(draft, { agendaId: null, soort: "Raadsvoorstel", nummer: "", titel: "", stem: {}, hoofdelijk: false, herstemming: false, lot: null });
       if (klaarId && agenda.some((x) => x.id === klaarId)) {
         wijzigAgenda((l) => { const a = l.find((x) => x.id === klaarId); Object.assign(a, { status: "gestemd", code: rec.code, uitslag: rec.uitslag, voor: rec.voor, tegen: rec.tegen }); });
         const volgende = volgendOpen(klaarId);
@@ -939,6 +942,32 @@ footer.voet .wrap { display: flex; justify-content: space-between; gap: 10px; pa
   if (!config || config.tijdelijk) config = standaardConfig();
   historie = ls.get("stem-historie", []);
   agenda = ls.get("stem-agenda", []);
+
+  // Raadswisseling 17 december 2026: ook in een eerder opgeslagen raad de naam vervangen
+  if (config.fracties.some((f) => f.leden.some((l) => l.naam === "Miranda Steentjes"))) {
+    for (const f of config.fracties) for (const l of f.leden) if (l.naam === "Miranda Steentjes") l.naam = "Joey Leeuwestein";
+    ls.set("stem-config", config);
+  }
+
+  // Raadsvergadering 17 december 2026: alle punten die geen hamerstuk zijn, eenmalig klaarzetten
+  const AGENDA_20261217 = [
+    { soort: "Raadsvoorstel", titel: "Toelating Joey Leeuwestein als raadslid" },
+    { soort: "Motie", titel: "Behoud bereikbaarheid Oude IJsselweg en Lidwinastraat", hoofdelijk: true, herstemming: true },
+    { soort: "Raadsvoorstel", titel: "Benoeming Sylvia van Londen als lid werkgeverscommissie" },
+    { soort: "Raadsvoorstel", titel: "Herstelbesluit TAM-omgevingsplan kern Varsseveld, locatie Essenkamp" },
+    { soort: "Raadsvoorstel", titel: "Verordening gemeentelijke belastingen 2027 inclusief kwijtscheldingsregeling 2027" },
+    { soort: "Raadsvoorstel", titel: "Actualisatie subsidieverordening gemeentelijke monumenten" },
+    { soort: "Raadsvoorstel", titel: "Vaststelling gewijzigde verordening van de commissie bezwaarschriften" },
+    { soort: "Motie", titel: "Aanpak Creepshots (Progressief Nederland, vreemd aan de orde van de dag)" },
+  ];
+  if (!ls.get("stem-agenda-20261217", false)) {
+    const alOpen = new Set(agenda.filter((x) => !x.status).map((x) => x.titel.trim().toLowerCase()));
+    const nieuw = AGENDA_20261217.filter((a) => !alOpen.has(a.titel.toLowerCase()))
+      .map((a) => ({ id: nieuwId(), nummer: "", hoofdelijk: false, herstemming: false, status: null, ...a }));
+    if (nieuw.length) agenda = agenda.concat(nieuw);
+    ls.set("stem-agenda", agenda);
+    ls.set("stem-agenda-20261217", true);
+  }
   render();
 
   const melding = $("opslagmelding");
